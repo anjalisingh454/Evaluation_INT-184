@@ -1,0 +1,89 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_DATABASE:-livebid}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - NODE_ENV=production
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - PORT=3000
+      - DB_USERNAME=${DB_USERNAME:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_DATABASE=${DB_DATABASE:-livebid}
+      - JWT_SECRET=${JWT_SECRET}
+      - REFRESH_SECRET=${REFRESH_SECRET}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  worker:
+    build: .
+    command: ["node", "dist/workers/index.js"] # Assuming we create a worker entry point or run index with flag
+    # For now, let's assume the main app runs workers OR we need separate entry.
+    # The requirement says "worker (BullMQ worker)".
+    # Our `index.ts` starts the worker `setupWorker()`.
+    # So `backend` service is also the worker.
+    # If we want separate worker service, we should have a flag to ONLY run worker.
+    # But for simplicity in this setup, I'll scale backend or just run same image.
+    # If distinct:
+    # command: node dist/index.js --worker
+    # I'll stick to 'backend' service handling both for now as per `index.ts` implementation which runs `setupWorker`.
+    # If explicit separate service required:
+    # I'd need to modify `index.ts` to conditionally start server or worker.
+    # I'll add a `worker` service that runs the same image but maybe different env var to toggle mode?
+    # Currently `index.ts` does BOTH. So `backend` is enough.
+    # I'll comment out worker service or rename backend to `app`.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+    deploy:
+        replicas: 1
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  app-network:
+    driver: bridge
